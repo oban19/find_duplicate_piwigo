@@ -22,6 +22,27 @@ define('FIND_DUPLICATES_TABLE', $prefixeTable . 'find_duplicates_hashes');
 // -----------------------------------------------------------------
 // Difference Hash (dHash) generator
 // -----------------------------------------------------------------
+function find_duplicates_parse_memory_limit($value)
+{
+  if ($value === false || $value === null) {
+    return -1;
+  }
+  $val = trim((string)$value);
+  if ($val === '' || $val === '-1') {
+    return -1;
+  }
+  $unit = strtolower(substr($val, -1));
+  $num = (float)$val;
+  if ($unit === 'g') {
+    return (int)($num * 1073741824);
+  } elseif ($unit === 'm') {
+    return (int)($num * 1048576);
+  } elseif ($unit === 'k') {
+    return (int)($num * 1024);
+  }
+  return (int)$num;
+}
+
 function find_duplicates_compute_dhash($filepath)
 {
   if (!function_exists('imagecreatefromstring'))
@@ -29,11 +50,64 @@ function find_duplicates_compute_dhash($filepath)
     return null;
   }
 
+  if (!is_string($filepath) || $filepath === '' || !is_file($filepath))
+  {
+    return null;
+  }
+
+  // Guard against huge files (e.g., videos or oversized originals) before reading into memory
+  $filesize = @filesize($filepath);
+  if ($filesize === false || $filesize <= 0 || $filesize > 52428800) {
+    return null;
+  }
+
+  // Validate image header and dimensions without decoding pixel data
+  $img_info = @getimagesize($filepath);
+  if ($img_info === false || empty($img_info[0]) || empty($img_info[1])) {
+    return null;
+  }
+
+  // Estimate decoded memory footprint to avoid fatal OOM errors during scan
+  $mem_limit = find_duplicates_parse_memory_limit(ini_get('memory_limit'));
+  if ($mem_limit > 0) {
+    $estimated_bytes = (int)($img_info[0] * $img_info[1] * 4 * 1.25) + $filesize;
+    if ((memory_get_usage(true) + $estimated_bytes) > (int)($mem_limit * 0.85)) {
+      return null;
+    }
+  }
+
   $img_content = @file_get_contents($filepath);
   if (!$img_content) return null;
 
   $img = @imagecreatefromstring($img_content);
   if (!$img) return null;
+
+  // Apply EXIF Orientation for JPEG originals so fallback hashes stay consistent with IMG_SQUARE derivatives
+  if (isset($img_info[2]) && $img_info[2] === IMAGETYPE_JPEG && function_exists('exif_read_data') && function_exists('imagerotate')) {
+    $exif = @exif_read_data($filepath);
+    if (is_array($exif) && isset($exif['Orientation'])) {
+      $angle = 0;
+      $orientation = (int)$exif['Orientation'];
+      if ($orientation === 3) {
+        $angle = 180;
+      } elseif ($orientation === 6) {
+        $angle = -90;
+      } elseif ($orientation === 8) {
+        $angle = 90;
+      }
+      if ($angle !== 0) {
+        $rotated = @imagerotate($img, $angle, 0);
+        if ($rotated) {
+          if (is_resource($img)) {
+            imagedestroy($img);
+          } else {
+            unset($img);
+          }
+          $img = $rotated;
+        }
+      }
+    }
+  }
 
   $width = 9;
   $height = 8;
@@ -48,8 +122,7 @@ function find_duplicates_compute_dhash($filepath)
     return null;
   }
 
-  // Convert to grayscale and crop center square before resizing to 9x8
-  imagefilter($img, IMG_FILTER_GRAYSCALE);
+  // Crop center square and downsample to 9x8 before converting to grayscale (much faster on large images)
   $src_w = imagesx($img);
   $src_h = imagesy($img);
   $side = min($src_w, $src_h);
@@ -69,6 +142,7 @@ function find_duplicates_compute_dhash($filepath)
   $src_x = (int)(($src_w - $side) / 2);
   $src_y = (int)(($src_h - $side) / 2);
   imagecopyresampled($thumb, $img, 0, 0, $src_x, $src_y, $width, $height, $side, $side);
+  imagefilter($thumb, IMG_FILTER_GRAYSCALE);
 
   $hash = '';
   for ($y = 0; $y < $height; $y++) {
@@ -99,7 +173,7 @@ function find_duplicates_compute_dhash($filepath)
 }
 
 // Resolve optimal source image path for dHash computation (prefers IMG_SQUARE derivative)
-function find_duplicates_get_hash_source_path($row)
+function find_duplicates_get_hash_source_path($row, $allow_original_fallback = true)
 {
   if (!is_array($row) || !isset($row['path'])) {
     return '';
@@ -126,6 +200,10 @@ function find_duplicates_get_hash_source_path($row)
     }
   }
 
+  if (!$allow_original_fallback) {
+    return '';
+  }
+
   return PHPWG_ROOT_PATH . $row['path'];
 }
 
@@ -149,7 +227,8 @@ function find_duplicates_on_upload($image_infos)
 
   if (isset($image_infos['path']))
   {
-    $filepath = find_duplicates_get_hash_source_path($image_infos);
+    // Prefer IMG_SQUARE derivative only during upload to keep hashes consistent and avoid decoding full originals
+    $filepath = find_duplicates_get_hash_source_path($image_infos, false);
     if ($filepath !== '' && file_exists($filepath))
     {
       $hash = find_duplicates_compute_dhash($filepath);
@@ -281,6 +360,46 @@ function find_duplicates_clear_cache($remove_dir = false)
     }
     @rmdir($cache_dir);
   }
+}
+
+// Keep at most $max_files newest JSON cache files in $cache_dir
+function find_duplicates_prune_cache($cache_dir, $max_files = 20)
+{
+  $max_files = max(1, (int)$max_files);
+  if (!is_string($cache_dir) || !is_dir($cache_dir)) {
+    return 0;
+  }
+
+  $files = glob($cache_dir . '/*.json');
+  if (!is_array($files) || count($files) <= $max_files) {
+    return 0;
+  }
+
+  $entries = array();
+  foreach ($files as $file) {
+    $mtime = @filemtime($file);
+    $entries[] = array(
+      'path' => $file,
+      'mtime' => ($mtime !== false) ? $mtime : 0,
+    );
+  }
+
+  usort($entries, function ($a, $b) {
+    if ($a['mtime'] !== $b['mtime']) {
+      return $b['mtime'] <=> $a['mtime'];
+    }
+    return strcmp($b['path'], $a['path']);
+  });
+
+  $removed = 0;
+  $total = count($entries);
+  for ($i = $max_files; $i < $total; $i++) {
+    if (@unlink($entries[$i]['path'])) {
+      $removed++;
+    }
+  }
+
+  return $removed;
 }
 
 // Group images taken within a rolling time interval (in seconds), optionally per-album
