@@ -64,8 +64,9 @@ class AdminTest extends TestCase
 
         $this->assertNull(find_duplicates_handle_ajax_action('', [], ['REQUEST_METHOD' => 'GET']));
         $this->assertNull(find_duplicates_handle_ajax_action('unknown_action', [], ['REQUEST_METHOD' => 'POST']));
+        $this->assertNull(find_duplicates_handle_ajax_action(['scan'], [], ['REQUEST_METHOD' => 'POST']));
 
-        foreach (['scan', 'retry_failed', 'delete_image', 'toggle_favorite', 'set_group_favorite'] as $action) {
+        foreach (['scan', 'retry_failed', 'delete_image', 'toggle_favorite', 'set_group_favorite', 'save_settings'] as $action) {
             $res = find_duplicates_handle_ajax_action($action, [], ['REQUEST_METHOD' => 'GET']);
             $this->assertSame(405, $res['status_code'], "Action {$action} must reject GET with 405.");
             $this->assertSame('error', $res['payload']['status']);
@@ -169,6 +170,7 @@ class AdminTest extends TestCase
         $conf['find_duplicates_saved_space'] = 1000;
         $mock_fetch_assoc_queue = [
             ['path' => $relFile],
+            false, // Verification query confirms image was deleted from IMAGES_TABLE
         ];
 
         $res = find_duplicates_handle_ajax_action('delete_image', ['image_id' => '42'], ['REQUEST_METHOD' => 'POST']);
@@ -184,6 +186,160 @@ class AdminTest extends TestCase
         $this->assertSame('find_duplicates_saved_space', $mock_conf_updates[0]['param']);
         $this->assertSame(1000 + $expectedBytes, $mock_conf_updates[0]['value']);
         $this->assertFileDoesNotExist($staleCache);
+    }
+
+    public function testAjaxDeleteImageDoesNotIncrementSavedSpaceIfRecordRemains()
+    {
+        global $mock_fetch_assoc_queue, $mock_conf_updates, $conf;
+
+        $relFile = 'upload/undeletable.png';
+        $this->createDummyPng($relFile);
+
+        $conf['find_duplicates_saved_space'] = 1000;
+        $mock_fetch_assoc_queue = [
+            ['path' => $relFile],
+            ['id' => '42'], // Verification query shows row still exists
+        ];
+
+        $res = find_duplicates_handle_ajax_action('delete_image', ['image_id' => '42'], ['REQUEST_METHOD' => 'POST']);
+
+        $this->assertSame(200, $res['status_code']);
+        $this->assertSame('error', $res['payload']['status']);
+        $this->assertEmpty($mock_conf_updates, 'saved_space must not be updated when deletion failed.');
+        $this->assertSame(1000, $conf['find_duplicates_saved_space']);
+    }
+
+    public function testSafeParamHelpersIgnoreArrayAndObjectInputs()
+    {
+        $source = [
+            'str' => 'hello',
+            'num' => '42',
+            'arr' => ['a', 'b'],
+            'obj' => new stdClass(),
+        ];
+
+        $this->assertSame('hello', find_duplicates_get_string_param($source, 'str', 'def'));
+        $this->assertSame('def', find_duplicates_get_string_param($source, 'arr', 'def'));
+        $this->assertSame('def', find_duplicates_get_string_param($source, 'obj', 'def'));
+        $this->assertSame('def', find_duplicates_get_string_param($source, 'missing', 'def'));
+
+        $this->assertSame(42, find_duplicates_get_int_param($source, 'num', 7));
+        $this->assertSame(7, find_duplicates_get_int_param($source, 'arr', 7));
+        $this->assertSame(7, find_duplicates_get_int_param($source, 'obj', 7));
+        $this->assertSame(7, find_duplicates_get_int_param($source, 'missing', 7));
+    }
+
+    public function testAjaxSaveSettingsPersistsValidatedParamsViaPost()
+    {
+        global $conf, $mock_pwg_token_calls, $mock_conf_updates;
+        $conf['find_duplicates_filter_album'] = 9;
+
+        $res = find_duplicates_handle_ajax_action(
+            'save_settings',
+            [
+                'similarity' => '70', // clamped to 80
+                'same_album' => '1',
+                'fd_mode' => 'time',
+                'fd_time_interval' => '30',
+                // fd_filter_album omitted -> should stay 9
+            ],
+            ['REQUEST_METHOD' => 'POST']
+        );
+
+        $this->assertSame(1, $mock_pwg_token_calls);
+        $this->assertSame(200, $res['status_code']);
+        $this->assertSame(['status' => 'ok'], $res['payload']);
+        $this->assertSame(80, $conf['find_duplicates_similarity']);
+        $this->assertSame(1, $conf['find_duplicates_same_album']);
+        $this->assertSame('time', $conf['find_duplicates_mode']);
+        $this->assertSame(30, $conf['find_duplicates_time_interval']);
+        $this->assertSame(9, $conf['find_duplicates_filter_album']);
+        $this->assertCount(4, $mock_conf_updates);
+
+        // Array or invalid values must be safely ignored without TypeError
+        reset_captured_queries();
+        $resBad = find_duplicates_handle_ajax_action(
+            'save_settings',
+            [
+                'similarity' => ['95'],
+                'fd_mode' => 'invalid_mode',
+                'fd_time_interval' => '999',
+            ],
+            ['REQUEST_METHOD' => 'POST']
+        );
+        $this->assertSame(['status' => 'ok'], $resBad['payload']);
+        $this->assertEmpty($mock_conf_updates);
+    }
+
+    public function testMultiIndexHashingMatchesBruteForceReference()
+    {
+        // Build deterministic dataset with clustered and distinct high-entropy 64-bit hashes
+        $seeds = [
+            str_repeat('10', 32),
+            str_repeat('1100', 16),
+            str_repeat('10110010', 8),
+        ];
+
+        $flipBits = function (string $hash, array $positions): string {
+            $chars = str_split($hash);
+            foreach ($positions as $pos) {
+                $chars[$pos] = ($chars[$pos] === '1') ? '0' : '1';
+            }
+            return implode('', $chars);
+        };
+
+        $images = [];
+        $id = 1;
+        foreach ($seeds as $seedIdx => $seed) {
+            $albumA = $seedIdx + 1;
+            $albumB = $seedIdx + 10;
+            $images[$id++] = ['PHASH' => $seed, 'ALBUMS' => [$albumA => "A{$albumA}"]];
+            $images[$id++] = ['PHASH' => $flipBits($seed, [0]), 'ALBUMS' => [$albumA => "A{$albumA}"]];
+            $images[$id++] = ['PHASH' => $flipBits($seed, [5, 21, 47]), 'ALBUMS' => [$albumB => "B{$albumB}"]];
+            $images[$id++] = ['PHASH' => $flipBits($seed, [2, 14, 29, 44, 60]), 'ALBUMS' => [$albumA => "A{$albumA}"]];
+            $images[$id++] = ['PHASH' => $flipBits($seed, [1, 9, 17, 25, 33, 41, 49]), 'ALBUMS' => [$albumA => "A{$albumA}"]];
+            $images[$id++] = ['PHASH' => $flipBits($seed, [0, 8, 16, 24, 32, 40, 48, 56]), 'ALBUMS' => [$albumA => "A{$albumA}"]];
+        }
+
+        $bruteForce = function (array $data, int $maxDiff, int $sameAlbum): array {
+            $ids = array_keys($data);
+            $n = count($ids);
+            $processed = [];
+            $groups = [];
+            for ($i = 0; $i < $n; $i++) {
+                $id1 = $ids[$i];
+                if (isset($processed[$id1])) continue;
+                $h1 = $data[$id1]['PHASH'];
+                if (find_duplicates_is_low_entropy_hash($h1)) continue;
+                $grp = [$id1];
+                for ($j = $i + 1; $j < $n; $j++) {
+                    $id2 = $ids[$j];
+                    if (isset($processed[$id2])) continue;
+                    $h2 = $data[$id2]['PHASH'];
+                    if (find_duplicates_is_low_entropy_hash($h2)) continue;
+                    if ($sameAlbum && empty(array_intersect_key($data[$id1]['ALBUMS'], $data[$id2]['ALBUMS']))) {
+                        continue;
+                    }
+                    if (find_duplicates_hamming_distance($h1, $h2) <= $maxDiff) {
+                        $grp[] = $id2;
+                        $processed[$id2] = true;
+                    }
+                }
+                if (count($grp) > 1) {
+                    $groups[] = $grp;
+                    $processed[$id1] = true;
+                }
+            }
+            return $groups;
+        };
+
+        foreach ([1, 2, 3, 5, 7, 8] as $maxDiff) {
+            foreach ([0, 1] as $sameAlbum) {
+                $expected = $bruteForce($images, $maxDiff, $sameAlbum);
+                $actual = find_duplicates_group_visual($images, $maxDiff, $sameAlbum);
+                $this->assertSame($expected, $actual, "Mismatch for max_diff={$maxDiff}, same_album={$sameAlbum}");
+            }
+        }
     }
 
     public function testAjaxToggleFavoriteCoversExistingNewAndMissingImages()
@@ -276,6 +432,14 @@ class AdminTest extends TestCase
 
         // With same_album: only 1 and 3 share album 10
         $this->assertSame([[1, 3]], find_duplicates_group_visual($images, 0, 1));
+
+        // Transitive same_album in 100% bucket: 10 (A) <-> 20 (A,B) <-> 30 (B) form one connected component
+        $transitive = [
+            10 => ['PHASH' => $hashA, 'ALBUMS' => [1 => 'A']],
+            20 => ['PHASH' => $hashA, 'ALBUMS' => [1 => 'A', 2 => 'B']],
+            30 => ['PHASH' => $hashA, 'ALBUMS' => [2 => 'B']],
+        ];
+        $this->assertSame([[10, 20, 30]], find_duplicates_group_visual($transitive, 0, 1));
     }
 
     public function testVisualGroupingHammingWithAndWithoutSameAlbum()
@@ -410,10 +574,11 @@ class AdminTest extends TestCase
         $this->assertSame('Unknown album 1', $normal['groups'][1]['TITLE']);
         $this->assertSame(2, $normal['groups'][0]['IMAGES'][1]['ALBUM_COUNT']);
 
-        // Hidden favorites view (show_hidden = 1): shows ONLY group 2
+        // Hidden favorites view (show_hidden = 1): shows ONLY group 2 and preserves its stable group number ('Holiday 2')
         $hidden = find_duplicates_filter_groups($duplicates, $favoritesMap, [], 1, '');
         $this->assertCount(1, $hidden['groups']);
         $this->assertSame('h2', $hidden['groups'][0]['PHASH']);
+        $this->assertSame('Holiday 2', $hidden['groups'][0]['TITLE']);
         $this->assertSame(1, $hidden['groups'][0]['IMAGES'][0]['IS_FAVORITE']);
 
         // Album filter (only album 11 - subalbum)

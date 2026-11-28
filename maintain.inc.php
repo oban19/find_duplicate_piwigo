@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS `' . $this->table . '` (
     conf_delete_param('find_duplicates_mode');
     conf_delete_param('find_duplicates_filter_album');
     conf_delete_param('find_duplicates_time_interval');
+    conf_delete_param('find_duplicates_cache_secret');
     // Note: find_duplicates_saved_space is intentionally preserved
 
     if (function_exists('find_duplicates_clear_cache')) {

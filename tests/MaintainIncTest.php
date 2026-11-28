@@ -113,6 +113,7 @@ class MaintainIncTest extends TestCase
             'find_duplicates_mode',
             'find_duplicates_filter_album',
             'find_duplicates_time_interval',
+            'find_duplicates_cache_secret',
         ], $mock_conf_deletes);
         $this->assertSame(5242880, $conf['find_duplicates_saved_space'], 'find_duplicates_saved_space must be preserved on uninstall.');
         $this->assertDirectoryDoesNotExist($cacheDir, 'Cache directory must be completely removed on uninstall.');

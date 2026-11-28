@@ -52,20 +52,38 @@ function find_duplicates_hamming_distance($hash1, $hash2)
   return substr_count($hash1 ^ $hash2, "\x01");
 }
 
+// Helper: safely read scalar string parameter from request array (guards against array inputs in PHP 8+)
+function find_duplicates_get_string_param($source, $key, $default = '')
+{
+  if (!is_array($source) || !isset($source[$key]) || !is_scalar($source[$key])) {
+    return (string)$default;
+  }
+  return (string)$source[$key];
+}
+
+// Helper: safely read scalar integer parameter from request array
+function find_duplicates_get_int_param($source, $key, $default = 0)
+{
+  if (!is_array($source) || !isset($source[$key]) || !is_scalar($source[$key])) {
+    return (int)$default;
+  }
+  return (int)$source[$key];
+}
+
 // Helper: check whether request method is POST
 function find_duplicates_is_post_request($server = null)
 {
   if ($server === null) {
     $server = $_SERVER;
   }
-  return (isset($server['REQUEST_METHOD']) && strtoupper((string)$server['REQUEST_METHOD']) === 'POST');
+  return (isset($server['REQUEST_METHOD']) && is_scalar($server['REQUEST_METHOD']) && strtoupper((string)$server['REQUEST_METHOD']) === 'POST');
 }
 
 // Handle state-changing AJAX actions and return array('status_code' => int, 'payload' => array) or null if not an AJAX action
 function find_duplicates_handle_ajax_action($action, $post = null, $server = null)
 {
-  $supported_actions = array('scan', 'retry_failed', 'delete_image', 'toggle_favorite', 'set_group_favorite');
-  if (!in_array($action, $supported_actions, true)) {
+  $supported_actions = array('scan', 'retry_failed', 'delete_image', 'toggle_favorite', 'set_group_favorite', 'save_settings');
+  if (!is_string($action) || !in_array($action, $supported_actions, true)) {
     return null;
   }
 
@@ -196,6 +214,15 @@ function find_duplicates_handle_ajax_action($action, $post = null, $server = nul
       pwg_query('DELETE FROM ' . FIND_DUPLICATES_TABLE . ' WHERE image_id = ' . $image_id);
     }
 
+    // Verify image was actually removed before incrementing saved space counter
+    $verify_res = pwg_query('SELECT id FROM ' . IMAGES_TABLE . ' WHERE id = ' . $image_id);
+    if (pwg_db_fetch_assoc($verify_res)) {
+      return array(
+        'status_code' => 200,
+        'payload' => array('status' => 'error', 'error' => l10n('An error occurred.')),
+      );
+    }
+
     // Invalidate cache and update saved space counter
     global $conf;
 
@@ -212,7 +239,6 @@ function find_duplicates_handle_ajax_action($action, $post = null, $server = nul
       'status_code' => 200,
       'payload' => array(
         'status' => 'ok',
-        'message' => 'Image deleted and cache updated.',
         'deleted_bytes' => $file_size,
         'total_saved_bytes' => $saved_space,
       ),
@@ -293,6 +319,51 @@ function find_duplicates_handle_ajax_action($action, $post = null, $server = nul
     );
   }
 
+  if ($action === 'save_settings') {
+    global $conf;
+
+    if (isset($post['similarity']) && is_scalar($post['similarity'])) {
+      $sim = (int)$post['similarity'];
+      if ($sim < 80) $sim = 80;
+      if ($sim > 100) $sim = 100;
+      conf_update_param('find_duplicates_similarity', $sim);
+      $conf['find_duplicates_similarity'] = $sim;
+    }
+
+    if (isset($post['same_album']) && is_scalar($post['same_album'])) {
+      $same_album = ((string)$post['same_album'] === '1') ? 1 : 0;
+      conf_update_param('find_duplicates_same_album', $same_album);
+      $conf['find_duplicates_same_album'] = $same_album;
+    }
+
+    if (isset($post['fd_mode']) && is_scalar($post['fd_mode'])) {
+      $mode = (string)$post['fd_mode'];
+      if (in_array($mode, array('visual', 'time'), true)) {
+        conf_update_param('find_duplicates_mode', $mode);
+        $conf['find_duplicates_mode'] = $mode;
+      }
+    }
+
+    if (isset($post['fd_filter_album']) && is_scalar($post['fd_filter_album'])) {
+      $filter_album = max(0, (int)$post['fd_filter_album']);
+      conf_update_param('find_duplicates_filter_album', $filter_album);
+      $conf['find_duplicates_filter_album'] = $filter_album;
+    }
+
+    if (isset($post['fd_time_interval']) && is_scalar($post['fd_time_interval'])) {
+      $time_interval = (int)$post['fd_time_interval'];
+      if (in_array($time_interval, array(5, 10, 15, 30, 60), true)) {
+        conf_update_param('find_duplicates_time_interval', $time_interval);
+        $conf['find_duplicates_time_interval'] = $time_interval;
+      }
+    }
+
+    return array(
+      'status_code' => 200,
+      'payload' => array('status' => 'ok'),
+    );
+  }
+
   return null;
 }
 
@@ -365,31 +436,137 @@ function find_duplicates_group_visual($images_data, $max_diff, $same_album = 0)
       if (!$same_album) {
         $groups[] = $bucket_ids;
       } else {
-        // Within the small bucket, group by shared album
+        // Within the small bucket, group transitively by shared albums (connected components)
         $processed_in_bucket = array();
         for ($i = 0; $i < $bucket_count; $i++) {
-          $id1 = $bucket_ids[$i];
-          if (isset($processed_in_bucket[$id1])) continue;
+          $seed_id = $bucket_ids[$i];
+          if (isset($processed_in_bucket[$seed_id])) continue;
 
-          $img1 = $images_data[$id1];
-          $current_group = array($id1);
+          $component = array($seed_id);
+          $processed_in_bucket[$seed_id] = true;
+          $queue = array($seed_id);
 
-          for ($j = $i + 1; $j < $bucket_count; $j++) {
-            $id2 = $bucket_ids[$j];
-            if (isset($processed_in_bucket[$id2])) continue;
+          while (!empty($queue)) {
+            $curr_id = array_shift($queue);
+            $curr_albums = $images_data[$curr_id]['ALBUMS'];
+            if (empty($curr_albums)) continue;
 
-            $shared_albums = array_intersect_key($img1['ALBUMS'], $images_data[$id2]['ALBUMS']);
-            if (!empty($shared_albums)) {
-              $current_group[] = $id2;
-              $processed_in_bucket[$id2] = true;
+            for ($j = 0; $j < $bucket_count; $j++) {
+              $cand_id = $bucket_ids[$j];
+              if (isset($processed_in_bucket[$cand_id])) continue;
+
+              $shared_albums = array_intersect_key($curr_albums, $images_data[$cand_id]['ALBUMS']);
+              if (!empty($shared_albums)) {
+                $processed_in_bucket[$cand_id] = true;
+                $component[] = $cand_id;
+                $queue[] = $cand_id;
+              }
             }
           }
 
-          if (count($current_group) > 1) {
-            $groups[] = $current_group;
-            $processed_in_bucket[$id1] = true;
+          if (count($component) > 1) {
+            // Preserve original bucket order
+            $ordered_component = array();
+            $component_set = array_flip($component);
+            for ($k = 0; $k < $bucket_count; $k++) {
+              if (isset($component_set[$bucket_ids[$k]])) {
+                $ordered_component[] = $bucket_ids[$k];
+              }
+            }
+            $groups[] = $ordered_component;
           }
         }
+      }
+    }
+
+    return $groups;
+  }
+
+  // Multi-Index Hashing (pigeonhole principle) for 1 <= max_diff <= 7 (similarity 89%-99%):
+  // Splitting a 64-bit hash into (max_diff + 1) disjoint blocks guarantees that any pair with
+  // Hamming distance <= max_diff shares at least one identical block (zero false negatives).
+  if ($max_diff >= 1 && $max_diff <= 7) {
+    $valid_ids = array();
+    $valid_hashes = array();
+    foreach ($images_data as $id => $img_data) {
+      if (!isset($img_data['PHASH']) || find_duplicates_is_low_entropy_hash($img_data['PHASH'])) {
+        continue;
+      }
+      $valid_ids[] = $id;
+      $valid_hashes[] = $img_data['PHASH'];
+    }
+
+    $num_valid = count($valid_ids);
+    if ($num_valid < 2) {
+      return $groups;
+    }
+
+    $num_blocks = (int)$max_diff + 1;
+    $base_len = (int)floor(64 / $num_blocks);
+    $rem = 64 % $num_blocks;
+    $block_offsets = array();
+    $block_lengths = array();
+    $offset = 0;
+    for ($b = 0; $b < $num_blocks; $b++) {
+      $len = $base_len + ($b < $rem ? 1 : 0);
+      $block_offsets[$b] = $offset;
+      $block_lengths[$b] = $len;
+      $offset += $len;
+    }
+
+    $block_buckets = array();
+    for ($i = 0; $i < $num_valid; $i++) {
+      $h = $valid_hashes[$i];
+      for ($b = 0; $b < $num_blocks; $b++) {
+        $chunk = substr($h, $block_offsets[$b], $block_lengths[$b]);
+        $block_buckets[$b][$chunk][] = $i;
+      }
+    }
+
+    $processed_idx = array();
+    for ($i = 0; $i < $num_valid; $i++) {
+      if (isset($processed_idx[$i])) continue;
+
+      $hash1 = $valid_hashes[$i];
+      $candidates = array();
+      for ($b = 0; $b < $num_blocks; $b++) {
+        $chunk = substr($hash1, $block_offsets[$b], $block_lengths[$b]);
+        if (!isset($block_buckets[$b][$chunk])) continue;
+        foreach ($block_buckets[$b][$chunk] as $cand_idx) {
+          if ($cand_idx > $i && !isset($processed_idx[$cand_idx])) {
+            $candidates[$cand_idx] = true;
+          }
+        }
+      }
+
+      if (empty($candidates)) continue;
+
+      $cand_indices = array_keys($candidates);
+      sort($cand_indices, SORT_NUMERIC);
+
+      $id1 = $valid_ids[$i];
+      $img1 = $images_data[$id1];
+      $current_group = array($id1);
+
+      foreach ($cand_indices as $j) {
+        $id2 = $valid_ids[$j];
+
+        if ($same_album) {
+          $shared_albums = array_intersect_key($img1['ALBUMS'], $images_data[$id2]['ALBUMS']);
+          if (empty($shared_albums)) {
+            continue;
+          }
+        }
+
+        if (find_duplicates_hamming_distance($hash1, $valid_hashes[$j]) <= $max_diff) {
+          $current_group[] = $id2;
+          $processed_idx[$j] = true;
+        }
+      }
+
+      if (count($current_group) > 1) {
+        $groups[] = $current_group;
+        $processed_idx[$i] = true;
       }
     }
 
@@ -454,6 +631,15 @@ function find_duplicates_filter_groups($duplicates, $favorites_map, $allowed_alb
   $total_images_in_groups = 0;
 
   foreach ($duplicates as $group) {
+    // Compute stable group number per album BEFORE applying view filters (favorites/album/search)
+    $album_name = !empty($group['BASE_ALBUM_NAME']) ? (string)$group['BASE_ALBUM_NAME'] : l10n('Unknown album');
+    if (!isset($album_counts[$album_name])) {
+      $album_counts[$album_name] = 1;
+    } else {
+      $album_counts[$album_name]++;
+    }
+    $group_title = $album_name . ' ' . $album_counts[$album_name];
+
     $all_favorites = true;
     $group_images_updated = array();
 
@@ -495,18 +681,9 @@ function find_duplicates_filter_groups($duplicates, $favorites_map, $allowed_alb
     }
 
     // Filter by group name if search query is provided
-    $album_name = !empty($group['BASE_ALBUM_NAME']) ? (string)$group['BASE_ALBUM_NAME'] : l10n('Unknown album');
     if (!empty($fd_search_group) && stripos($album_name, (string)$fd_search_group) === false) {
       continue;
     }
-
-    if (!isset($album_counts[$album_name])) {
-      $album_counts[$album_name] = 1;
-    } else {
-      $album_counts[$album_name]++;
-    }
-
-    $group_title = $album_name . ' ' . $album_counts[$album_name];
 
     $filtered_duplicates[] = array(
       'PHASH' => $group['PHASH'],

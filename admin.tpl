@@ -38,7 +38,12 @@
   color: #66b8ff;
 }
 #fd-main .fd-btn:hover,
-.fd-btn:hover,
+.fd-btn:hover {
+  background: rgba(90,150,220,.28);
+  border-color: rgba(90,150,220,.85);
+  box-shadow: 0 2px 8px rgba(90,150,220,.25);
+  transform: translateY(-1px);
+}
 #fd-main .fd-group:hover:not(:has(.fd-group-fav-btn:hover)) .fd-open-group-btn {
   background: rgba(90,150,220,.28);
   border-color: rgba(90,150,220,.85);
@@ -163,8 +168,13 @@
 #fd-modal.fd-modal-show #fd-modal-content { opacity: 1; transform: translateY(0); }
 #fd-modal.fd-modal-closing { opacity: 0; }
 #fd-modal.fd-modal-closing #fd-modal-content { opacity: 0; transform: translateY(-40px); }
-#fd-modal-close { position: absolute; right: 20px; top: 15px; font-size: 28px; font-weight: bold; cursor: pointer; opacity: 0.7; }
+#fd-modal-close { position: absolute; right: 20px; top: 15px; font-size: 28px; font-weight: bold; cursor: pointer; opacity: 0.7; background: transparent; border: none; color: inherit; padding: 0 4px; line-height: 1; }
 #fd-modal-close:hover { opacity: 1; }
+#fd-main .fd-tab:focus-visible,
+#fd-main .fd-btn:focus-visible,
+#fd-main .fd-favorite-all-btn:focus-visible,
+#fd-modal button:focus-visible,
+#fd-modal a:focus-visible { outline: 2px solid #66b8ff; outline-offset: 2px; }
 .fd-modal-images { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 20px; justify-content: center; }
 .fd-modal-img-wrap { text-align: center; background: rgba(128,128,128,.1); padding: 15px; border-radius: 8px; border: 1px solid rgba(128,128,128,.3); max-width: 45%; flex-grow: 1; transition: opacity 0.3s ease, transform 0.3s ease, max-width 0.3s ease, padding 0.3s ease, margin 0.3s ease, border-width 0.3s ease, flex-grow 0.3s ease; transform-origin: top center; overflow: hidden; }
 .fd-modal-img-wrap.fd-collapsing { opacity: 0; transform: scale(0.8); max-width: 0; padding-left: 0; padding-right: 0; margin-left: 0; margin-right: 0; border-width: 0; flex-grow: 0.0001; }
@@ -276,6 +286,56 @@
   box-shadow: 0 2px 8px rgba(90,150,220,0.2);
   transform: translateY(-1px);
 }
+.fd-zoom-level-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid rgba(90,150,220,0.6);
+  background: rgba(90,150,220,0.12);
+  color: #66b8ff;
+  vertical-align: middle;
+}
+.fd-zoom-step-btn {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 0.15s ease;
+}
+.fd-zoom-step-btn:hover:not(:disabled) {
+  background: rgba(90,150,220,0.28);
+}
+.fd-zoom-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.fd-zoom-level-label {
+  min-width: 34px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  user-select: none;
+}
+.fd-zoom-scroll-hint {
+  font-size: 11px;
+  font-weight: normal;
+  opacity: 0.65;
+  user-select: none;
+  cursor: help;
+}
 
 /* Light theme high-contrast overrides */
 #fd-main.fd-theme-light .fd-group-size-badge {
@@ -307,7 +367,10 @@
 }
 #fd-main.fd-theme-light .fd-btn:hover,
 #fd-main.fd-theme-light .fd-sync-zoom-btn:hover,
-#fd-modal.fd-theme-light .fd-sync-zoom-btn:hover,
+#fd-modal.fd-theme-light .fd-sync-zoom-btn:hover {
+  background: rgba(90, 150, 220, 0.28);
+  border-color: rgba(30, 100, 185, 0.8);
+}
 #fd-main.fd-theme-light .fd-group:hover:not(:has(.fd-group-fav-btn:hover)) .fd-open-group-btn {
   background: rgba(90, 150, 220, 0.28);
   border-color: rgba(30, 100, 185, 0.8);
@@ -316,6 +379,14 @@
 #fd-modal.fd-theme-light .fd-sync-zoom-btn.active {
   color: #fff;
   background: rgba(40, 115, 200, 0.85);
+}
+#fd-modal.fd-theme-light .fd-zoom-level-control {
+  color: #0d5aa7;
+  background: rgba(90, 150, 220, 0.12);
+  border-color: rgba(50, 120, 200, 0.55);
+}
+#fd-modal.fd-theme-light .fd-zoom-step-btn:hover:not(:disabled) {
+  background: rgba(90, 150, 220, 0.25);
 }
 #fd-main.fd-theme-light .fd-tab {
   color: #444444;
@@ -446,12 +517,12 @@
 </div>
 {/if}
 
-<div class="fd-tabs" id="fd-tabs-container">
-  <div class="fd-tab {if $FD_MODE == 'visual'}active{/if}" data-mode="visual">
+<div class="fd-tabs" id="fd-tabs-container" role="tablist">
+  <div class="fd-tab {if $FD_MODE == 'visual'}active{/if}" data-mode="visual" role="tab" tabindex="0" aria-selected="{if $FD_MODE == 'visual'}true{else}false{/if}">
     {'Visual (pHash)'|translate}
     <span style="font-size: 14px; opacity: 0.7; cursor: help; margin-left: 5px; border-bottom: 1px dotted;" title="{'Finds duplicates by analyzing the actual visual content of the photos (pixel similarity).'|translate}">?</span>
   </div>
-  <div class="fd-tab {if $FD_MODE == 'time'}active{/if}" data-mode="time">
+  <div class="fd-tab {if $FD_MODE == 'time'}active{/if}" data-mode="time" role="tab" tabindex="0" aria-selected="{if $FD_MODE == 'time'}true{else}false{/if}">
     {'Time (Rolling)'|translate}
     <span style="font-size: 14px; opacity: 0.7; cursor: help; margin-left: 5px; border-bottom: 1px dotted;" title="{'Finds photos taken at the exact same time, regardless of what they look like.'|translate}">?</span>
   </div>
@@ -498,19 +569,50 @@
   window.addEventListener('DOMContentLoaded', applyFdTheme);
   window.addEventListener('load', applyFdTheme);
 
+  var actionUrl = "{$FD_ACTION_URL|escape:'javascript'}";
+  var pwgToken = "{$PWG_TOKEN|escape:'javascript'}";
+
+  window.fdSaveSettingsAndNavigate = function(settings, targetUrl) {
+    var body = new URLSearchParams();
+    body.append('action', 'save_settings');
+    body.append('pwg_token', pwgToken);
+    for (var key in settings) {
+      if (Object.prototype.hasOwnProperty.call(settings, key)) {
+        body.append(key, String(settings[key]));
+      }
+    }
+    fetch(actionUrl + '&action=save_settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+      body: body.toString()
+    })
+      .catch(function() {})
+      .finally(function() {
+        window.location.href = targetUrl;
+      });
+  };
+
   var tabs = document.querySelectorAll('.fd-tab');
+  function activateTab(tabEl) {
+    // Reset explicitly on tab switch, preserving saved defaults if filter form is not rendered
+    var mode = tabEl.getAttribute('data-mode');
+    var simInput = document.getElementById('fd-similarity-range');
+    var sim = simInput ? simInput.value : {$FD_SIMILARITY|default:100};
+    var chk = document.getElementById('fd-same-album-chk');
+    var sameAlbum = chk ? (chk.checked ? 1 : 0) : {$FD_SAME_ALBUM|default:0};
+    // Do not carry over search and hidden states to avoid sticky confusion
+    var targetUrl = actionUrl + '&fd_mode=' + encodeURIComponent(mode) + '&similarity=' + encodeURIComponent(sim) + '&same_album=' + encodeURIComponent(sameAlbum);
+    window.fdSaveSettingsAndNavigate({ fd_mode: mode, similarity: sim, same_album: sameAlbum }, targetUrl);
+  }
   tabs.forEach(function(tab) {
       tab.addEventListener('click', function() {
-          // Reset explicitly on tab switch, preserving saved defaults if filter form is not rendered
-          var mode = this.getAttribute('data-mode');
-          var simInput = document.getElementById('fd-similarity-range');
-          var sim = simInput ? simInput.value : {$FD_SIMILARITY|default:100};
-          var chk = document.getElementById('fd-same-album-chk');
-          var sameAlbum = chk ? (chk.checked ? 1 : 0) : {$FD_SAME_ALBUM|default:0};
-          // Do not carry over search and hidden states to avoid sticky confusion
-          var actionUrl = "{$FD_ACTION_URL|escape:'javascript'}";
-          var pwgToken = "{$PWG_TOKEN|escape:'javascript'}";
-          window.location.href = actionUrl + '&fd_mode=' + encodeURIComponent(mode) + '&similarity=' + encodeURIComponent(sim) + '&same_album=' + encodeURIComponent(sameAlbum) + '&pwg_token=' + encodeURIComponent(pwgToken);
+          activateTab(this);
+      });
+      tab.addEventListener('keydown', function(e) {
+          if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              activateTab(this);
+          }
       });
   });
 })();
@@ -550,7 +652,10 @@ if (retryBtn) {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
       body: body.toString()
     })
-      .then(response => response.json())
+      .then(response => {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      })
       .then(data => {
         if (data.status === 'ok') {
           location.reload();
@@ -574,12 +679,16 @@ function scanChunk() {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
     body: body.toString()
   })
-    .then(response => response.json())
+    .then(response => {
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      return response.json();
+    })
     .then(data => {
       document.getElementById('fd-hashed').innerText = data.hashed;
       document.getElementById('fd-total').innerText = data.total;
 
-      var percent = data.total > 0 ? (data.hashed / data.total) * 100 : 0;
+      var processedTotal = (data.hashed || 0) + (data.failed || 0);
+      var percent = data.total > 0 ? Math.min(100, (processedTotal / data.total) * 100) : 0;
       document.getElementById('fd-progress-bar').style.width = percent + '%';
 
       if (!data.done) {
@@ -646,7 +755,7 @@ function scanChunk() {
         <option value="0">{'-- All albums --'|translate}</option>
         {foreach from=$FD_CATEGORIES item=cat}
           <option value="{$cat.id}" {if $FD_FILTER_ALBUM == $cat.id}selected{/if}>
-            {$cat.display_name|replace:'&amp;nbsp;':'&nbsp;'}
+            {$cat.display_name}
           </option>
         {/foreach}
       </select>
@@ -683,7 +792,18 @@ function scanChunk() {
       var sortVal = sortSelect ? sortSelect.value : "{$FD_SORT|default:'default'|escape:'javascript'}";
 
       var filterAlbum = document.getElementById("fd-filter-album") ? document.getElementById("fd-filter-album").value : 0;
-      window.location.href = actionUrl + "&fd_mode=" + mode + "&similarity=" + sim + "&same_album=" + sameAlbum + "&fd_show_hidden=" + showHidden + "&fd_search_group=" + searchGroup + "&fd_time_interval=" + timeInterval + "&fd_filter_album=" + filterAlbum + "&sort=" + encodeURIComponent(sortVal) + "&pwg_token={$PWG_TOKEN|escape:'javascript'}";
+      var targetUrl = actionUrl + "&fd_mode=" + encodeURIComponent(mode) + "&similarity=" + encodeURIComponent(sim) + "&same_album=" + encodeURIComponent(sameAlbum) + "&fd_show_hidden=" + encodeURIComponent(showHidden) + "&fd_search_group=" + searchGroup + "&fd_time_interval=" + encodeURIComponent(timeInterval) + "&fd_filter_album=" + encodeURIComponent(filterAlbum) + "&sort=" + encodeURIComponent(sortVal);
+      if (typeof window.fdSaveSettingsAndNavigate === 'function') {
+          window.fdSaveSettingsAndNavigate({
+              fd_mode: mode,
+              similarity: sim,
+              same_album: sameAlbum,
+              fd_filter_album: filterAlbum,
+              fd_time_interval: timeInterval
+          }, targetUrl);
+      } else {
+          window.location.href = targetUrl;
+      }
   }
 
   // Auto-submit when hidden checkbox is toggled
@@ -767,7 +887,7 @@ function scanChunk() {
         var sortVal = this.value;
 
         var filterAlbum = document.getElementById("fd-filter-album") ? document.getElementById("fd-filter-album").value : 0;
-        window.location.href = actionUrl + "&fd_mode=" + mode + "&similarity=" + similarity + "&same_album=" + sameAlbum + "&fd_show_hidden=" + showHidden + "&fd_search_group=" + searchGroup + "&fd_time_interval=" + timeInterval + "&fd_filter_album=" + filterAlbum + "&sort=" + encodeURIComponent(sortVal) + "&pwg_token={$PWG_TOKEN|escape:'javascript'}";
+        window.location.href = actionUrl + "&fd_mode=" + encodeURIComponent(mode) + "&similarity=" + encodeURIComponent(similarity) + "&same_album=" + encodeURIComponent(sameAlbum) + "&fd_show_hidden=" + encodeURIComponent(showHidden) + "&fd_search_group=" + searchGroup + "&fd_time_interval=" + encodeURIComponent(timeInterval) + "&fd_filter_album=" + encodeURIComponent(filterAlbum) + "&sort=" + encodeURIComponent(sortVal);
       });
     })();
     </script>
@@ -824,19 +944,19 @@ function scanChunk() {
     {if $FD_TOTAL_PAGES > 1}
     <div class="fd-pagination">
       {if $FD_CURRENT_PAGE > 1}
-        <a href="{$FD_ACTION_URL}&fd_mode={$FD_MODE|default:'visual'|escape:'url'}&similarity={$FD_SIMILARITY|default:100}&same_album={$FD_SAME_ALBUM|default:0}&fd_show_hidden={$FD_SHOW_HIDDEN|default:0}&fd_search_group={$FD_SEARCH_GROUP|default:''|escape:'url'}&fd_time_interval={$FD_TIME_INTERVAL|default:15}&fd_filter_album={$FD_FILTER_ALBUM|default:0}&sort={$FD_SORT|default:'default'|escape:'url'}&p={$FD_CURRENT_PAGE-1}">{'Previous'|translate}</a>
+        <a href="{$FD_ACTION_URL}&amp;fd_mode={$FD_MODE|default:'visual'|escape:'url'}&amp;similarity={$FD_SIMILARITY|default:100}&amp;same_album={$FD_SAME_ALBUM|default:0}&amp;fd_show_hidden={$FD_SHOW_HIDDEN|default:0}&amp;fd_search_group={$FD_SEARCH_GROUP|default:''|escape:'url'}&amp;fd_time_interval={$FD_TIME_INTERVAL|default:15}&amp;fd_filter_album={$FD_FILTER_ALBUM|default:0}&amp;sort={$FD_SORT|default:'default'|escape:'url'}&amp;p={$FD_CURRENT_PAGE-1}">{'Previous'|translate}</a>
       {/if}
 
       {for $p=$FD_START_PAGE to $FD_END_PAGE}
         {if $p == $FD_CURRENT_PAGE}
           <span class="fd-current">{$p}</span>
         {else}
-          <a href="{$FD_ACTION_URL}&fd_mode={$FD_MODE|default:'visual'|escape:'url'}&similarity={$FD_SIMILARITY|default:100}&same_album={$FD_SAME_ALBUM|default:0}&fd_show_hidden={$FD_SHOW_HIDDEN|default:0}&fd_search_group={$FD_SEARCH_GROUP|default:''|escape:'url'}&fd_time_interval={$FD_TIME_INTERVAL|default:15}&fd_filter_album={$FD_FILTER_ALBUM|default:0}&sort={$FD_SORT|default:'default'|escape:'url'}&p={$p}">{$p}</a>
+          <a href="{$FD_ACTION_URL}&amp;fd_mode={$FD_MODE|default:'visual'|escape:'url'}&amp;similarity={$FD_SIMILARITY|default:100}&amp;same_album={$FD_SAME_ALBUM|default:0}&amp;fd_show_hidden={$FD_SHOW_HIDDEN|default:0}&amp;fd_search_group={$FD_SEARCH_GROUP|default:''|escape:'url'}&amp;fd_time_interval={$FD_TIME_INTERVAL|default:15}&amp;fd_filter_album={$FD_FILTER_ALBUM|default:0}&amp;sort={$FD_SORT|default:'default'|escape:'url'}&amp;p={$p}">{$p}</a>
         {/if}
       {/for}
 
       {if $FD_CURRENT_PAGE < $FD_TOTAL_PAGES}
-        <a href="{$FD_ACTION_URL}&fd_mode={$FD_MODE|default:'visual'|escape:'url'}&similarity={$FD_SIMILARITY|default:100}&same_album={$FD_SAME_ALBUM|default:0}&fd_show_hidden={$FD_SHOW_HIDDEN|default:0}&fd_search_group={$FD_SEARCH_GROUP|default:''|escape:'url'}&fd_time_interval={$FD_TIME_INTERVAL|default:15}&fd_filter_album={$FD_FILTER_ALBUM|default:0}&sort={$FD_SORT|default:'default'|escape:'url'}&p={$FD_CURRENT_PAGE+1}">{'Next'|translate}</a>
+        <a href="{$FD_ACTION_URL}&amp;fd_mode={$FD_MODE|default:'visual'|escape:'url'}&amp;similarity={$FD_SIMILARITY|default:100}&amp;same_album={$FD_SAME_ALBUM|default:0}&amp;fd_show_hidden={$FD_SHOW_HIDDEN|default:0}&amp;fd_search_group={$FD_SEARCH_GROUP|default:''|escape:'url'}&amp;fd_time_interval={$FD_TIME_INTERVAL|default:15}&amp;fd_filter_album={$FD_FILTER_ALBUM|default:0}&amp;sort={$FD_SORT|default:'default'|escape:'url'}&amp;p={$FD_CURRENT_PAGE+1}">{'Next'|translate}</a>
       {/if}
     </div>
     {/if}
@@ -850,9 +970,9 @@ function scanChunk() {
 </div> <!-- /#fd-main -->
 
 <!-- Modal -->
-<div id="fd-modal">
+<div id="fd-modal" role="dialog" aria-modal="true" aria-labelledby="fd-modal-title">
   <div id="fd-modal-content">
-    <span id="fd-modal-close">&times;</span>
+    <button type="button" id="fd-modal-close" aria-label="Close">&times;</button>
     <h3 id="fd-modal-title" style="margin-top: 0; border-bottom: 1px solid rgba(128,128,128,.3); padding-bottom: 12px; padding-right: 35px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px;">{'Group'|translate}</h3>
     <div class="fd-modal-images" id="fd-modal-images">
       <!-- Images will be injected here via JS -->
@@ -864,12 +984,53 @@ function scanChunk() {
 (function(){
   var pwgToken = "{$PWG_TOKEN|escape:'javascript'}";
   var actionUrl = "{$FD_ACTION_URL|escape:'javascript'}";
-  var ZOOM_FACTOR = 5;
+  var ZOOM_DEFAULT = 3;
+  var ZOOM_MIN = 1.5;
+  var ZOOM_MAX = 8;
+  var ZOOM_STEP = 0.5;
+  var ZOOM_STORAGE_KEY = 'fd_zoom_factor';
+
+  function loadZoomFactor() {
+    try {
+      var saved = parseFloat(window.localStorage.getItem(ZOOM_STORAGE_KEY));
+      if (!isNaN(saved) && saved >= ZOOM_MIN && saved <= ZOOM_MAX) {
+        return Math.round(saved / ZOOM_STEP) * ZOOM_STEP;
+      }
+    } catch (e) {}
+    return ZOOM_DEFAULT;
+  }
+
+  var zoomFactor = loadZoomFactor();
+
+  function formatZoomFactor(val) {
+    return (Math.round(val * 10) % 10 === 0 ? val.toFixed(0) : val.toFixed(1)) + 'x';
+  }
+
+  function updateZoomControlUI() {
+    var labelEl = document.getElementById('fd-zoom-level-label');
+    var decBtn = document.getElementById('fd-zoom-dec-btn');
+    var incBtn = document.getElementById('fd-zoom-inc-btn');
+    if (labelEl) labelEl.textContent = formatZoomFactor(zoomFactor);
+    if (decBtn) decBtn.disabled = zoomFactor <= ZOOM_MIN;
+    if (incBtn) incBtn.disabled = zoomFactor >= ZOOM_MAX;
+  }
+
+  function setZoomFactor(newVal) {
+    var clamped = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(newVal / ZOOM_STEP) * ZOOM_STEP));
+    zoomFactor = clamped;
+    try {
+      window.localStorage.setItem(ZOOM_STORAGE_KEY, String(zoomFactor));
+    } catch (e) {}
+    updateZoomControlUI();
+    return zoomFactor;
+  }
+
   var modal = document.getElementById('fd-modal');
   var closeBtn = document.getElementById('fd-modal-close');
   var groups = document.querySelectorAll('.fd-group');
   var isSyncZoomActive = false;
   var isReloading = false;
+  var lastFocusedElement = null;
 
   // CSS url("...") Escape Helper for filenames with quotes, apostrophes, backslashes, newlines, or parentheses
   function escapeCssUrl(url) {
@@ -906,10 +1067,10 @@ function scanChunk() {
 
     var lensW = currLens.offsetWidth || 225;
     var lensH = currLens.offsetHeight || 225;
-    currLens.style.backgroundSize = (cRect.width * ZOOM_FACTOR) + 'px ' + (cRect.height * ZOOM_FACTOR) + 'px';
+    currLens.style.backgroundSize = (cRect.width * zoomFactor) + 'px ' + (cRect.height * zoomFactor) + 'px';
 
-    var bgX = (lensW / 2) - (cX * ZOOM_FACTOR);
-    var bgY = (lensH / 2) - (cY * ZOOM_FACTOR);
+    var bgX = (lensW / 2) - (cX * zoomFactor);
+    var bgY = (lensH / 2) - (cY * zoomFactor);
     currLens.style.backgroundPosition = bgX + 'px ' + bgY + 'px';
   }
 
@@ -974,6 +1135,10 @@ function scanChunk() {
     setTimeout(function() {
       modal.style.display = 'none';
       modal.classList.remove('fd-modal-closing');
+      if (lastFocusedElement && typeof lastFocusedElement.focus === 'function') {
+        lastFocusedElement.focus();
+      }
+      lastFocusedElement = null;
       if (typeof onComplete === 'function') onComplete();
     }, 300); // Wait for transition
   }
@@ -1073,7 +1238,10 @@ function scanChunk() {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
       body: body.toString()
     })
-      .then(response => response.json())
+      .then(response => {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      })
       .then(data => {
         if (data.status === 'ok') {
           var newFav = data.is_favorite == 1 ? 1 : 0;
@@ -1149,6 +1317,29 @@ function scanChunk() {
     if (modal.classList.contains('fd-modal-show')) {
       if (e.key === 'Escape') {
         closeModal();
+      } else if (e.key === 'Tab') {
+        var modalContent = document.getElementById('fd-modal-content');
+        if (modalContent) {
+          var focusables = Array.prototype.filter.call(
+            modalContent.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+            function(el) { return el.offsetParent !== null; }
+          );
+          if (focusables.length > 0) {
+            var firstEl = focusables[0];
+            var lastEl = focusables[focusables.length - 1];
+            if (e.shiftKey) {
+              if (document.activeElement === firstEl || !modalContent.contains(document.activeElement)) {
+                e.preventDefault();
+                lastEl.focus();
+              }
+            } else {
+              if (document.activeElement === lastEl || !modalContent.contains(document.activeElement)) {
+                e.preventDefault();
+                firstEl.focus();
+              }
+            }
+          }
+        }
       } else if (e.key === 'Delete') {
         var hoveredWrap = document.querySelector('.fd-modal-img-wrap:hover');
         if (hoveredWrap) {
@@ -1166,6 +1357,7 @@ function scanChunk() {
   }
 
   function openModal(title, phash, images, groupEl) {
+    lastFocusedElement = document.activeElement;
     if (typeof window.applyFdTheme === 'function') {
       window.applyFdTheme();
     }
@@ -1226,6 +1418,48 @@ function scanChunk() {
     };
     titleEl.appendChild(syncZoomBtn);
 
+    var zoomHintText = "{'Zoom level (also adjustable with mouse wheel when magnifier is active)'|translate|escape:'javascript'}";
+    var zoomControl = document.createElement('div');
+    zoomControl.className = 'fd-zoom-level-control';
+    zoomControl.title = zoomHintText;
+
+    var zoomDecBtn = document.createElement('button');
+    zoomDecBtn.type = 'button';
+    zoomDecBtn.id = 'fd-zoom-dec-btn';
+    zoomDecBtn.className = 'fd-zoom-step-btn';
+    zoomDecBtn.textContent = '−';
+    zoomDecBtn.setAttribute('aria-label', 'Zoom out');
+    zoomDecBtn.onclick = function() {
+      setZoomFactor(zoomFactor - ZOOM_STEP);
+    };
+
+    var zoomLabel = document.createElement('span');
+    zoomLabel.id = 'fd-zoom-level-label';
+    zoomLabel.className = 'fd-zoom-level-label';
+
+    var zoomIncBtn = document.createElement('button');
+    zoomIncBtn.type = 'button';
+    zoomIncBtn.id = 'fd-zoom-inc-btn';
+    zoomIncBtn.className = 'fd-zoom-step-btn';
+    zoomIncBtn.textContent = '+';
+    zoomIncBtn.setAttribute('aria-label', 'Zoom in');
+    zoomIncBtn.onclick = function() {
+      setZoomFactor(zoomFactor + ZOOM_STEP);
+    };
+
+    zoomControl.appendChild(zoomDecBtn);
+    zoomControl.appendChild(zoomLabel);
+    zoomControl.appendChild(zoomIncBtn);
+    titleEl.appendChild(zoomControl);
+
+    var zoomScrollHint = document.createElement('span');
+    zoomScrollHint.className = 'fd-zoom-scroll-hint';
+    zoomScrollHint.textContent = "{'(scroll)'|translate|escape:'javascript'}";
+    zoomScrollHint.title = zoomHintText;
+    titleEl.appendChild(zoomScrollHint);
+
+    updateZoomControlUI();
+
     var container = document.getElementById('fd-modal-images');
     container.innerHTML = '';
 
@@ -1237,6 +1471,7 @@ function scanChunk() {
       var link = document.createElement('a');
       link.href = img.URL;
       link.target = '_blank';
+      link.rel = 'noopener noreferrer';
       link.style.minWidth = '150px';
       link.style.minHeight = '150px';
 
@@ -1263,7 +1498,8 @@ function scanChunk() {
       lens.className = 'fd-zoom-lens';
       lens.style.backgroundImage = 'url("' + escapeCssUrl(img.FULL_URL) + '")';
 
-      var zoomToggle = document.createElement('div');
+      var zoomToggle = document.createElement('button');
+      zoomToggle.type = 'button';
       zoomToggle.className = 'fd-zoom-toggle-btn';
       zoomToggle.innerHTML = '🔍';
       zoomToggle.title = "{'Toggle zoom for this photo'|translate|escape:'javascript'}";
@@ -1445,6 +1681,34 @@ function scanChunk() {
             updateZoomLensPosition(link, image, lens, percX, percY);
         }
       });
+
+      link.addEventListener('wheel', function(e) {
+        if (!isSyncZoomActive && !zoomToggle.classList.contains('active')) return;
+        e.preventDefault();
+
+        var delta = e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
+        setZoomFactor(zoomFactor + delta);
+
+        var rect = image.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var x = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
+        var y = Math.max(0, Math.min(e.clientY - rect.top, rect.height));
+        var percX = x / rect.width;
+        var percY = y / rect.height;
+
+        if (isSyncZoomActive) {
+            var allWrappers = document.querySelectorAll('#fd-modal-images .fd-modal-img-wrap a');
+            allWrappers.forEach(function(wrapper) {
+                var currImage = wrapper.querySelector('img');
+                var currLens = wrapper.querySelector('.fd-zoom-lens');
+                if (currImage && currLens) {
+                    updateZoomLensPosition(wrapper, currImage, currLens, percX, percY);
+                }
+            });
+        } else {
+            updateZoomLensPosition(link, image, lens, percX, percY);
+        }
+      }, { passive: false });
     });
 
     // Reset classes and show
@@ -1455,6 +1719,9 @@ function scanChunk() {
     requestAnimationFrame(function() {
       requestAnimationFrame(function() {
         modal.classList.add('fd-modal-show');
+        if (closeBtn) {
+          closeBtn.focus();
+        }
       });
     });
   }
@@ -1474,7 +1741,10 @@ function scanChunk() {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
       body: body.toString()
     })
-      .then(response => response.json())
+      .then(response => {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      })
       .then(data => {
         if (data.status === 'ok') {
           var isFav = data.is_favorite == 1;
@@ -1540,7 +1810,10 @@ function scanChunk() {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
       body: body.toString()
     })
-      .then(response => response.json())
+      .then(response => {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      })
       .then(data => {
         if (data.status === 'ok') {
           btn.innerHTML = '✔️';

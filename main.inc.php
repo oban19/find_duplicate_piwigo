@@ -333,6 +333,22 @@ function find_duplicates_get_cache_secret()
     ? (string)$conf['secret_key']
     : (function_exists('conf_get_param') ? (string)conf_get_param('secret_key', '') : '');
 
+  if ($secret === '') {
+    if (!empty($conf['find_duplicates_cache_secret']) && is_string($conf['find_duplicates_cache_secret'])) {
+      $secret = $conf['find_duplicates_cache_secret'];
+    } else {
+      try {
+        $secret = bin2hex(random_bytes(16));
+      } catch (Throwable $e) {
+        $secret = hash('sha256', uniqid('', true) . '|' . mt_rand() . '|' . microtime(true));
+      }
+      if (function_exists('conf_update_param')) {
+        conf_update_param('find_duplicates_cache_secret', $secret);
+      }
+      $conf['find_duplicates_cache_secret'] = $secret;
+    }
+  }
+
   return substr(hash('sha256', $secret . '|' . FIND_DUPLICATES_TABLE . '|' . PHPWG_ROOT_PATH), 0, 16);
 }
 
@@ -583,10 +599,11 @@ function find_duplicates_admin_main_menu()
 
 function find_duplicates_admin_menu_prefilter($content)
 {
-  $search = '<li><a href="{$U_BATCH}"><i class="icon-th"></i>{\'Batch Manager\'|@translate}</a></li>';
-  $replace = $search . "\n" . '				<li><a href="{$U_FIND_DUPLICATES}"><i class="icon-docs"></i>{\'Find Duplicates\'|@translate}</a></li>';
+  $menu_item = '<li><a href="{$U_FIND_DUPLICATES}"><i class="icon-docs"></i>{\'Find Duplicates\'|@translate}</a></li>';
+  $pattern = '/(<li[^>]*>\s*<a\s+href="\{\$U_BATCH\}"[^>]*>.*?<\/a>\s*<\/li>)/is';
+  $replaced = preg_replace($pattern, "$1\n\t\t\t\t" . $menu_item, $content, 1);
 
-  return str_replace($search, $replace, $content);
+  return ($replaced !== null) ? $replaced : $content;
 }
 
 // Admin menu link

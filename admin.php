@@ -34,7 +34,10 @@ function find_duplicates_json_response($payload, $status_code = 200) {
 }
 
 // Resolve AJAX action (prefer POST, fallback to GET for routing compatibility)
-$fd_ajax_action = isset($_POST['action']) ? $_POST['action'] : (isset($_GET['action']) ? $_GET['action'] : '');
+$fd_ajax_action = find_duplicates_get_string_param($_POST, 'action', '');
+if ($fd_ajax_action === '') {
+  $fd_ajax_action = find_duplicates_get_string_param($_GET, 'action', '');
+}
 
 $fd_ajax_result = find_duplicates_handle_ajax_action($fd_ajax_action, $_POST, $_SERVER);
 if ($fd_ajax_result !== null) {
@@ -44,63 +47,41 @@ if ($fd_ajax_result !== null) {
 // User Settings
 global $conf;
 
-$should_save_settings = (isset($_GET['similarity']) || isset($_GET['fd_mode']));
-
 // Read similarity
 $similarity_limit = isset($_GET['similarity'])
-  ? (int)$_GET['similarity']
+  ? find_duplicates_get_int_param($_GET, 'similarity', 100)
   : (isset($conf['find_duplicates_similarity']) ? (int)$conf['find_duplicates_similarity'] : 100);
 if ($similarity_limit < 80) $similarity_limit = 80;
 if ($similarity_limit > 100) $similarity_limit = 100;
 
 // Read same_album
 $same_album = isset($_GET['same_album'])
-  ? ($_GET['same_album'] == '1' ? 1 : 0)
+  ? (find_duplicates_get_string_param($_GET, 'same_album', '0') === '1' ? 1 : 0)
   : (isset($conf['find_duplicates_same_album']) ? (int)$conf['find_duplicates_same_album'] : 0);
 
 // Read fd_mode
 $fd_mode = isset($_GET['fd_mode'])
-  ? $_GET['fd_mode']
-  : (isset($conf['find_duplicates_mode']) ? $conf['find_duplicates_mode'] : 'visual');
-if (!in_array($fd_mode, array('visual', 'time'))) $fd_mode = 'visual';
+  ? find_duplicates_get_string_param($_GET, 'fd_mode', 'visual')
+  : (isset($conf['find_duplicates_mode']) ? (string)$conf['find_duplicates_mode'] : 'visual');
+if (!in_array($fd_mode, array('visual', 'time'), true)) $fd_mode = 'visual';
 
-$fd_show_hidden = (isset($_GET['fd_show_hidden']) && $_GET['fd_show_hidden'] == '1') ? 1 : 0;
+$fd_show_hidden = (find_duplicates_get_string_param($_GET, 'fd_show_hidden', '0') === '1') ? 1 : 0;
 
 $fd_time_interval = isset($_GET['fd_time_interval'])
-  ? (int)$_GET['fd_time_interval']
+  ? find_duplicates_get_int_param($_GET, 'fd_time_interval', 15)
   : (isset($conf['find_duplicates_time_interval']) ? (int)$conf['find_duplicates_time_interval'] : 15);
 $allowed_time_intervals = array(5, 10, 15, 30, 60);
 if (!in_array($fd_time_interval, $allowed_time_intervals, true)) {
   $fd_time_interval = 15;
 }
-$fd_search_group = isset($_GET['fd_search_group']) ? $_GET['fd_search_group'] : '';
+$fd_search_group = find_duplicates_get_string_param($_GET, 'fd_search_group', '');
 
 $fd_filter_album = isset($_GET['fd_filter_album'])
-  ? (int)$_GET['fd_filter_album']
+  ? max(0, find_duplicates_get_int_param($_GET, 'fd_filter_album', 0))
   : (isset($conf['find_duplicates_filter_album']) ? (int)$conf['find_duplicates_filter_album'] : 0);
 
-// Save to db only if a valid CSRF token is provided
-$token = isset($_POST['pwg_token']) ? $_POST['pwg_token'] : (isset($_GET['pwg_token']) ? $_GET['pwg_token'] : '');
-$is_valid_token = (!empty($token) && function_exists('get_pwg_token') && hash_equals(get_pwg_token(), $token));
-
-if ($should_save_settings && $is_valid_token) {
-  conf_update_param('find_duplicates_similarity', $similarity_limit);
-  conf_update_param('find_duplicates_same_album', $same_album);
-  conf_update_param('find_duplicates_mode', $fd_mode);
-  conf_update_param('find_duplicates_filter_album', $fd_filter_album);
-  conf_update_param('find_duplicates_time_interval', $fd_time_interval);
-}
-
-if ($should_save_settings) {
-  $conf['find_duplicates_similarity'] = $similarity_limit;
-  $conf['find_duplicates_same_album'] = $same_album;
-  $conf['find_duplicates_mode'] = $fd_mode;
-  $conf['find_duplicates_filter_album'] = $fd_filter_album;
-  $conf['find_duplicates_time_interval'] = $fd_time_interval;
-}
-
 // User Settings for Pagination
-$current_page_idx = isset($_GET['p']) ? max(1, (int)$_GET['p']) : 1;
+$current_page_idx = max(1, find_duplicates_get_int_param($_GET, 'p', 1));
 $items_per_page = 20;
 
 // ---------------------------------------------------------
@@ -148,8 +129,8 @@ if ($can_show_duplicates)
   $metadata_sig = find_duplicates_get_metadata_signature();
 
   // Cache key depends on heavy grouping parameters + DB metadata signature.
-  // We use v15 to include low-entropy visual filtering and metadata signature invalidation.
-  $cache_filename = $cache_dir . '/cache_v15_s' . $similarity_limit . '_a' . $same_album . '_h' . $hashed_images . '_n' . $total_images . '_m' . $fd_mode . '_t' . $fd_time_interval . '_d' . $metadata_sig . '_' . $cache_secret . '.json';
+  // We use v16 to omit raw filesystem PATH from JSON cache payloads.
+  $cache_filename = $cache_dir . '/cache_v16_s' . $similarity_limit . '_a' . $same_album . '_h' . $hashed_images . '_n' . $total_images . '_m' . $fd_mode . '_t' . $fd_time_interval . '_d' . $metadata_sig . '_' . $cache_secret . '.json';
 
   $cache_valid = false;
   if (file_exists($cache_filename)) {
@@ -165,6 +146,9 @@ if ($can_show_duplicates)
   }
 
   if (!$cache_valid) {
+    if (function_exists('set_time_limit')) {
+      @set_time_limit(0);
+    }
     $duplicates = array();
     // Generate data
     $max_diff = round((100 - $similarity_limit) / 100 * 64);
@@ -177,7 +161,7 @@ if ($can_show_duplicates)
         FROM ' . IMAGES_TABLE . ' i
         LEFT JOIN ' . IMAGE_CATEGORY_TABLE . ' ic ON i.id = ic.image_id
         LEFT JOIN ' . CATEGORIES_TABLE . ' c ON ic.category_id = c.id
-        ORDER BY i.date_creation ASC';
+        ORDER BY i.date_creation ASC, i.id ASC';
     } else {
       $query = '
         SELECT i.id, i.path, i.name, i.file, i.date_creation, i.latitude, i.longitude, i.rotation, i.width, i.height, h.phash, ic.category_id, c.name as cat_name
@@ -186,7 +170,7 @@ if ($can_show_duplicates)
         LEFT JOIN ' . IMAGE_CATEGORY_TABLE . ' ic ON i.id = ic.image_id
         LEFT JOIN ' . CATEGORIES_TABLE . ' c ON ic.category_id = c.id
         WHERE h.phash != \'failed\'
-        ORDER BY i.date_creation ASC';
+        ORDER BY i.date_creation ASC, i.id ASC';
     }
       
     $result = pwg_query($query);
@@ -282,7 +266,10 @@ if ($can_show_duplicates)
           }
         }
         
-        $group_images[] = $img_data;
+        // Do not persist raw server filesystem paths into JSON cache files
+        $cached_img_data = $img_data;
+        unset($cached_img_data['PATH']);
+        $group_images[] = $cached_img_data;
         if ($idx === 0) {
           $lead_hash = $images_data[$id]['PHASH'];
         }
@@ -386,7 +373,8 @@ $total_images_in_groups = $filter_result['total_images_in_groups'];
 
 // Sort Logic
 $allowed_sorts = array('default', 'size_desc', 'size_asc', 'count_desc', 'count_asc', 'date_desc', 'date_asc', 'alpha_asc', 'alpha_desc');
-$sort_opt = (isset($_GET['sort']) && in_array($_GET['sort'], $allowed_sorts, true)) ? $_GET['sort'] : 'default';
+$raw_sort = find_duplicates_get_string_param($_GET, 'sort', 'default');
+$sort_opt = in_array($raw_sort, $allowed_sorts, true) ? $raw_sort : 'default';
 $filtered_duplicates = find_duplicates_sort_groups($filtered_duplicates, $sort_opt);
 
 // Pagination logic
@@ -412,7 +400,7 @@ $template->assign(array(
   'FD_FAILED_PERCENT' => ($total_images > 0) ? ($failed_images / $total_images) * 100 : 0,
   'FD_ACTION_URL' => FIND_DUPLICATES_ADMIN,
   'PWG_TOKEN' => get_pwg_token(),
-  'FD_PAGE_NAME' => isset($_GET['page']) ? $_GET['page'] : 'plugin-' . FIND_DUPLICATES_ID,
+  'FD_PAGE_NAME' => find_duplicates_get_string_param($_GET, 'page', 'plugin-' . FIND_DUPLICATES_ID),
   'FD_SIMILARITY' => $similarity_limit,
   'FD_SAME_ALBUM' => $same_album,
   'FD_MODE' => $fd_mode,
@@ -420,7 +408,7 @@ $template->assign(array(
   'FD_TIME_INTERVAL' => $fd_time_interval,
   'FD_SEARCH_GROUP' => $fd_search_group,
   'FD_TOTAL_SAVED_SPACE' => find_duplicates_format_bytes(isset($conf['find_duplicates_saved_space']) ? (int)$conf['find_duplicates_saved_space'] : 0),
-  'FD_SORT' => htmlspecialchars($sort_opt),
+  'FD_SORT' => $sort_opt,
   'FD_CATEGORIES' => $categories,
   'FD_FILTER_ALBUM' => $fd_filter_album,
   'FD_VERSION' => defined('FIND_DUPLICATES_VERSION') ? FIND_DUPLICATES_VERSION : '1.0.0',

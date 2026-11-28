@@ -101,6 +101,8 @@ def render_admin_tpl() -> str:
         "{if $FD_SAME_ALBUM}checked{/if}": "",
         "{if $FD_SHOW_HIDDEN}checked{/if}": "",
         "{if $FD_MODE == 'time'}style=\"display:none;\"{/if}": "",
+        "{if $FD_MODE == 'visual'}true{else}false{/if}": "true",
+        "{if $FD_MODE == 'time'}true{else}false{/if}": "false",
         "{if ($FD_HASHED_IMAGES + $FD_FAILED_IMAGES) >= $FD_TOTAL_IMAGES && $FD_TOTAL_IMAGES > 0}disabled{/if}": "",
     }
     for key, val in replacements.items():
@@ -177,6 +179,10 @@ def run_tests() -> None:
                     nav_urls.append(url)
                 route.fulfill(status=200, content_type="text/html", body=html)
                 return
+            if "action=save_settings" in url:
+                api_calls.append({"method": method, "url": url, "body": body})
+                route.fulfill(status=200, content_type="application/json", body=json.dumps({"status": "ok"}))
+                return
             if "action=scan" in url:
                 api_calls.append({"method": method, "url": url, "body": body})
                 scan_step["count"] += 1
@@ -228,15 +234,19 @@ def run_tests() -> None:
         assert "fd-theme-dark" in page.locator("#fd-main").get_attribute("class")
         assert "fd-theme-dark" in page.locator("#fd-modal").get_attribute("class")
 
-        # 2. Tab switching (.fd-tab) preserves params and includes pwg_token
+        # 2. Tab switching (.fd-tab) persists settings via POST (token in body) and navigates without token in URL
         with page.expect_navigation():
             page.click('.fd-tab[data-mode="time"]')
         assert any(
-            "fd_mode=time" in u and "pwg_token=test-token-123" in u
+            c["method"] == "POST" and "action=save_settings" in c["url"] and "fd_mode=time" in c["body"] and "pwg_token=test-token-123" in c["body"] and "pwg_token=" not in c["url"]
+            for c in api_calls
+        ), f"Expected POST save_settings on tab switch, got: {api_calls}"
+        assert any(
+            "fd_mode=time" in u and "pwg_token=" not in u
             for u in nav_urls
-        ), f"Expected tab navigation with pwg_token, got: {nav_urls}"
+        ), f"Expected clean tab navigation without pwg_token in URL, got: {nav_urls}"
 
-        # 3. Filters: warning message only for visual + similarity < 100 + !same_album, and submitFilters() preserving sort + pwg_token
+        # 3. Filters: warning message only for visual + similarity < 100 + !same_album, and submitFilters() via POST + clean URL
         page.goto(BASE_URL)
         assert not page.locator("#fd-warning-msg").is_visible()  # similarity=100 uses O(N) fast-path
 
@@ -253,19 +263,24 @@ def run_tests() -> None:
         with page.expect_navigation():
             page.select_option("#fd-sort-select", "size_desc")
         assert any(
-            "sort=size_desc" in u and "pwg_token=test-token-123" in u
+            "sort=size_desc" in u and "pwg_token=" not in u
             for u in nav_urls
-        ), f"Expected sort navigation with pwg_token, got: {nav_urls}"
+        ), f"Expected clean sort navigation without pwg_token, got: {nav_urls}"
 
         nav_urls.clear()
+        api_calls.clear()
         page.goto(BASE_URL)
         page.evaluate("document.getElementById('fd-sort-select').value = 'count_desc';")
         with page.expect_navigation():
             page.click('#fd-filter-form button[type="submit"]')
         assert any(
-            "sort=count_desc" in u and "pwg_token=test-token-123" in u
+            c["method"] == "POST" and "action=save_settings" in c["url"] and "pwg_token=test-token-123" in c["body"] and "pwg_token=" not in c["url"]
+            for c in api_calls
+        ), f"Expected POST save_settings on filter submit, got: {api_calls}"
+        assert any(
+            "sort=count_desc" in u and "pwg_token=" not in u
             for u in nav_urls
-        ), f"Expected submitFilters() to preserve sort and pwg_token, got: {nav_urls}"
+        ), f"Expected submitFilters() to preserve sort without pwg_token in URL, got: {nav_urls}"
 
         # 4. Scan button (#fd-scan-btn) multi-chunk progress & retry button (#fd-retry-btn) via POST
         page.goto(BASE_URL)
@@ -300,7 +315,13 @@ def run_tests() -> None:
         page.click("#group-1 .fd-open-group-btn")
         page.wait_for_selector("#fd-modal.fd-modal-show")
 
-        # Sync zoom and per-image zoom lens
+        # Sync zoom, default 3x zoom level, +/- buttons, wheel adjustment, localStorage persistence, and per-image zoom lens
+        assert page.locator("#fd-zoom-level-label").inner_text() == "3x"
+        page.click("#fd-zoom-inc-btn")
+        assert page.locator("#fd-zoom-level-label").inner_text() == "3.5x"
+        page.click("#fd-zoom-dec-btn")
+        assert page.locator("#fd-zoom-level-label").inner_text() == "3x"
+
         page.click(".fd-sync-zoom-btn")
         assert "active" in page.locator(".fd-sync-zoom-btn").get_attribute("class")
         first_link = page.locator("#fd-modal-images .fd-modal-img-wrap a").first
@@ -308,6 +329,12 @@ def run_tests() -> None:
         assert box is not None
         page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 20)
         assert page.locator("#fd-modal-images .fd-zoom-lens").first.evaluate("el => el.style.opacity") == "1"
+        bg_before = page.locator("#fd-modal-images .fd-zoom-lens").first.evaluate("el => el.style.backgroundSize")
+        page.mouse.wheel(0, -120)
+        assert page.locator("#fd-zoom-level-label").inner_text() == "3.5x"
+        bg_after = page.locator("#fd-modal-images .fd-zoom-lens").first.evaluate("el => el.style.backgroundSize")
+        assert bg_after != bg_before
+        assert page.evaluate("window.localStorage.getItem('fd_zoom_factor')") == "3.5"
 
         page.locator("#fd-modal-images .fd-zoom-toggle-btn").first.click(force=True)
         assert "active" in page.locator("#fd-modal-images .fd-zoom-toggle-btn").first.get_attribute("class")
@@ -355,10 +382,40 @@ def run_tests() -> None:
         )
         assert page.locator("#group-3 .fd-group-fav-btn").is_disabled()
 
+        # 10. Accessibility: ARIA roles, keyboard tab switching, button semantics, rel=noopener, and modal focus trap
+        page.goto(BASE_URL)
+        assert page.locator("#fd-tabs-container").get_attribute("role") == "tablist"
+        assert page.locator('.fd-tab[data-mode="visual"]').get_attribute("role") == "tab"
+        assert page.locator('.fd-tab[data-mode="visual"]').get_attribute("aria-selected") == "true"
+        assert page.locator('.fd-tab[data-mode="time"]').get_attribute("aria-selected") == "false"
+
+        assert page.locator("#fd-modal").get_attribute("role") == "dialog"
+        assert page.locator("#fd-modal").get_attribute("aria-modal") == "true"
+        assert page.locator("#fd-modal-close").evaluate("el => el.tagName") == "BUTTON"
+
+        # Keyboard activation on tab
+        nav_urls.clear()
+        page.locator('.fd-tab[data-mode="time"]').focus()
+        with page.expect_navigation():
+            page.keyboard.press("Enter")
+        assert any("fd_mode=time" in u and "pwg_token=" not in u for u in nav_urls)
+
+        # Open modal -> focus moves inside modal, Shift+Tab wraps inside modal, links have rel=noopener noreferrer, zoom toggle is BUTTON
+        page.goto(BASE_URL)
+        page.click("#group-1 .fd-open-group-btn")
+        page.wait_for_selector("#fd-modal.fd-modal-show")
+        page.wait_for_timeout(50)
+        assert page.evaluate("document.activeElement && document.activeElement.id === 'fd-modal-close'")
+        assert page.locator("#fd-modal-images .fd-modal-img-wrap a").first.get_attribute("rel") == "noopener noreferrer"
+        assert page.locator("#fd-modal-images .fd-zoom-toggle-btn").first.evaluate("el => el.tagName") == "BUTTON"
+
+        page.keyboard.press("Shift+Tab")
+        assert page.evaluate("document.getElementById('fd-modal-content').contains(document.activeElement)")
+
         assert not page_errors, f"Uncaught JS errors detected: {page_errors}"
         browser.close()
 
-    print("Frontend UI tests passed (9/9 scenarios, 0 JS errors).")
+    print("Frontend UI tests passed (10/10 scenarios, 0 JS errors).")
 
 
 if __name__ == "__main__":
