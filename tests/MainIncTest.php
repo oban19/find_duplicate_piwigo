@@ -102,7 +102,7 @@ class MainIncTest extends TestCase
     public function testFindDuplicatesOnDeleteInvalidatesJsonCache()
     {
         $cacheDir = find_duplicates_ensure_cache_dir();
-        $cacheFile = $cacheDir . '/cache_v12_s100_a0_h10_mvisual_t15_deadbeef01234567.json';
+        $cacheFile = $cacheDir . '/cache_v15_s100_a0_h10_n10_mvisual_t15_d0123456789ab_deadbeef01234567.json';
         file_put_contents($cacheFile, '[{"PHASH":"abc"}]');
         $this->assertFileExists($cacheFile);
 
@@ -214,12 +214,15 @@ class MainIncTest extends TestCase
 
     public function testFindDuplicatesOnUploadPreservesFavoritesAndInvalidatesCache()
     {
+        global $mock_derivative_path;
+
         $relPath = 'upload/upload_hook_test.png';
         $absPath = $this->createTestImageWithSharedCenter($relPath, 120, 120, 120);
+        $mock_derivative_path = $absPath;
         $expectedHash = find_duplicates_compute_dhash($absPath);
 
         $cacheDir = find_duplicates_ensure_cache_dir();
-        $cacheFile = $cacheDir . '/cache_v12_upload_stale.json';
+        $cacheFile = $cacheDir . '/cache_v15_upload_stale.json';
         file_put_contents($cacheFile, '[]');
         $this->assertFileExists($cacheFile);
 
@@ -238,18 +241,24 @@ class MainIncTest extends TestCase
         $this->assertFileDoesNotExist($cacheFile, 'Upload hook must invalidate cached JSON files.');
     }
 
-    public function testFindDuplicatesOnUploadStillInvalidatesCacheWhenHashUnavailable()
+    public function testFindDuplicatesOnUploadSkipsOriginalWhenSquareDerivativeMissingAndStillClearsCache()
     {
+        global $mock_derivative_path;
+        $mock_derivative_path = ''; // IMG_SQUARE not generated yet
+
+        $relPath = 'upload/upload_original_only.png';
+        $this->createTestImageWithSharedCenter($relPath, 120, 120, 120);
+
         $cacheDir = find_duplicates_ensure_cache_dir();
-        $cacheFile = $cacheDir . '/cache_v12_time_mode_stale.json';
+        $cacheFile = $cacheDir . '/cache_v15_time_mode_stale.json';
         file_put_contents($cacheFile, '[]');
 
         find_duplicates_on_upload([
             'id' => 99,
-            'path' => 'upload/nonexistent_photo.jpg',
+            'path' => $relPath,
         ]);
 
-        $this->assertEmpty(get_captured_queries(), 'No hash insert should execute when source file is missing.');
+        $this->assertEmpty(get_captured_queries(), 'Upload hook should skip hashing full original when IMG_SQUARE derivative is not yet generated.');
         $this->assertFileDoesNotExist($cacheFile, 'Cache must still be cleared on upload for time-mode accuracy.');
     }
 
@@ -278,7 +287,7 @@ class MainIncTest extends TestCase
             $this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $secretTwo);
             $this->assertNotSame($secretOne, $secretTwo);
 
-            $sampleJson = $cacheDir . '/cache_v12_' . $secretOne . '.json';
+            $sampleJson = $cacheDir . '/cache_v15_' . $secretOne . '.json';
             file_put_contents($sampleJson, '[]');
             $this->assertFileExists($sampleJson);
 
@@ -391,5 +400,202 @@ class MainIncTest extends TestCase
 
         $this->assertSame([[405, 406]], find_duplicates_group_by_time($imagesData, 15, 0));
         $this->assertSame([[405, 406]], find_duplicates_group_by_time($imagesData, 15, 1));
+    }
+
+    public function testGetHashSourcePathPrefersExistingDerivativePathsAndFallsBackOnError()
+    {
+        global $mock_derivative_path, $mock_derivative_throw, $mock_derivative_calls;
+
+        // Invalid input returns empty string
+        $this->assertSame('', find_duplicates_get_hash_source_path(null));
+        $this->assertSame('', find_duplicates_get_hash_source_path([]));
+
+        // 1. Derivative returns an existing absolute path directly
+        $directThumb = $this->createTestImageWithSharedCenter('_data/i/upload/direct_sq.png', 120, 120, 120);
+        $mock_derivative_path = $directThumb;
+        $resolved = find_duplicates_get_hash_source_path(['id' => 1, 'path' => 'upload/orig.jpg']);
+        $this->assertSame($directThumb, $resolved);
+        $this->assertNotEmpty($mock_derivative_calls);
+
+        // 2. Derivative returns a relative path under PHPWG_ROOT_PATH
+        $relThumb = '_data/i/upload/relative_sq.png';
+        $absRelThumb = $this->createTestImageWithSharedCenter($relThumb, 120, 120, 120);
+        $mock_derivative_path = $relThumb;
+        $resolvedRel = find_duplicates_get_hash_source_path(['id' => 2, 'path' => 'upload/orig2.jpg']);
+        $this->assertSame($absRelThumb, $resolvedRel);
+
+        // 3. Derivative path does not exist on disk -> fall back to original path
+        $mock_derivative_path = '_data/i/upload/missing_sq.png';
+        $resolvedMissing = find_duplicates_get_hash_source_path(['id' => 3, 'path' => 'upload/orig3.jpg']);
+        $this->assertSame(PHPWG_ROOT_PATH . 'upload/orig3.jpg', $resolvedMissing);
+
+        // 4. Derivative lookup throws Throwable -> fall back to original path
+        $mock_derivative_throw = true;
+        $resolvedError = find_duplicates_get_hash_source_path(['id' => 4, 'path' => 'upload/orig4.jpg']);
+        $this->assertSame(PHPWG_ROOT_PATH . 'upload/orig4.jpg', $resolvedError);
+    }
+
+    public function testFindDuplicatesSetGroupFavoriteFallbackWithoutImagesTable()
+    {
+        $mainFile = realpath(__DIR__ . '/../main.inc.php');
+        $script = sprintf(
+            'define("PHPWG_ROOT_PATH", %s);' .
+            'define("PHPWG_PLUGINS_PATH", PHPWG_ROOT_PATH . "plugins/");' .
+            'function get_root_url() { return "/"; }' .
+            'function add_event_handler($e, $f, $p = 50) {}' .
+            '$prefixeTable = "piwigo_";' .
+            '$queries = [];' .
+            'function pwg_query($q) { global $queries; $queries[] = trim($q); return true; }' .
+            'require %s;' .
+            '$updated = find_duplicates_set_group_favorite("5,8,5,-1,abc", 1);' .
+            'echo json_encode(["updated" => $updated, "queries" => $queries]);',
+            var_export(PHPWG_ROOT_PATH, true),
+            var_export($mainFile, true)
+        );
+
+        $descriptorSpec = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+        $process = proc_open([PHP_BINARY, '-r', $script], $descriptorSpec, $pipes);
+        $this->assertIsResource($process);
+        fclose($pipes[0]);
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exitCode = proc_close($process);
+
+        $this->assertSame(0, $exitCode, 'Isolated PHP process failed: ' . $stderr);
+        $decoded = json_decode($stdout, true);
+        $this->assertIsArray($decoded);
+        $this->assertSame([5, 8], $decoded['updated']);
+        $this->assertCount(1, $decoded['queries']);
+        $this->assertSame(
+            'INSERT INTO piwigo_find_duplicates_hashes (image_id, is_favorite) VALUES (5, 1), (8, 1) ON DUPLICATE KEY UPDATE is_favorite = 1',
+            $decoded['queries'][0]
+        );
+    }
+
+    public function testInitAndAdminMenuHooks()
+    {
+        global $mock_loaded_languages, $template, $page;
+
+        // 1. find_duplicates_init loads plugin language
+        find_duplicates_init();
+        $this->assertCount(1, $mock_loaded_languages);
+        $this->assertSame('plugin.lang', $mock_loaded_languages[0]['filename']);
+        $this->assertSame(FIND_DUPLICATES_PATH, $mock_loaded_languages[0]['dir']);
+
+        // 2. find_duplicates_admin_menu appends plugin link
+        $menu = find_duplicates_admin_menu([['NAME' => 'Existing', 'URL' => '/existing']]);
+        $this->assertCount(2, $menu);
+        $this->assertSame('Find Duplicates', $menu[1]['NAME']);
+        $this->assertSame(FIND_DUPLICATES_ADMIN, $menu[1]['URL']);
+
+        // 3. find_duplicates_admin_menu_prefilter injects menu item after Batch Manager
+        $tplContent = '<ul><li><a href="{$U_BATCH}"><i class="icon-th"></i>{\'Batch Manager\'|@translate}</a></li></ul>';
+        $filtered = find_duplicates_admin_menu_prefilter($tplContent);
+        $this->assertStringContainsString('<li><a href="{$U_FIND_DUPLICATES}"><i class="icon-docs"></i>{\'Find Duplicates\'|@translate}</a></li>', $filtered);
+
+        // 4. find_duplicates_admin_main_menu assigns URL and registers prefilter only when $page['page'] is set
+        $fakeTemplate = new class {
+            public $assigned = [];
+            public $prefilters = [];
+            public function assign($key, $val) { $this->assigned[$key] = $val; }
+            public function set_prefilter($handle, $cb) { $this->prefilters[$handle] = $cb; }
+        };
+        $template = $fakeTemplate;
+
+        $page = [];
+        find_duplicates_admin_main_menu();
+        $this->assertEmpty($fakeTemplate->assigned);
+        $this->assertEmpty($fakeTemplate->prefilters);
+
+        $page = ['page' => 'batch_manager'];
+        find_duplicates_admin_main_menu();
+        $this->assertSame(FIND_DUPLICATES_ADMIN, $fakeTemplate->assigned['U_FIND_DUPLICATES']);
+        $this->assertSame('find_duplicates_admin_menu_prefilter', $fakeTemplate->prefilters['admin']);
+    }
+
+    public function testLanguageFilesParityAndCodeUsage()
+    {
+        $root = dirname(__DIR__) . '/';
+        $langs = [];
+        foreach (['en_UK', 'pl_PL'] as $code) {
+            $lang = [];
+            include $root . 'language/' . $code . '/plugin.lang.php';
+            $langs[$code] = $lang;
+        }
+
+        $enKeys = array_keys($langs['en_UK']);
+        $plKeys = array_keys($langs['pl_PL']);
+        $this->assertSame([], array_values(array_diff($enKeys, $plKeys)), 'Keys present in en_UK but missing in pl_PL.');
+        $this->assertSame([], array_values(array_diff($plKeys, $enKeys)), 'Keys present in pl_PL but missing in en_UK.');
+
+        $source = file_get_contents($root . 'admin.tpl')
+            . file_get_contents($root . 'admin.php')
+            . file_get_contents($root . 'main.inc.php')
+            . file_get_contents($root . 'include/functions.inc.php');
+
+        preg_match_all("/\{'((?:[^'\\\\]|\\\\.)*)'\|(?:@)?translate/", $source, $tplMatches);
+        preg_match_all("/l10n\('((?:[^'\\\\]|\\\\.)*)'\)/", $source, $phpMatches);
+        $usedKeys = array_unique(array_map('stripslashes', array_merge($tplMatches[1], $phpMatches[1])));
+
+        $missingInLang = [];
+        foreach ($usedKeys as $key) {
+            if (!isset($langs['en_UK'][$key])) {
+                $missingInLang[] = $key;
+            }
+        }
+        $this->assertSame([], $missingInLang, 'Translation keys used in code but missing in language files.');
+    }
+
+    public function testParseMemoryLimitAndDhashRejectsNonImageOrEmptyFiles()
+    {
+        $this->assertSame(-1, find_duplicates_parse_memory_limit('-1'));
+        $this->assertSame(-1, find_duplicates_parse_memory_limit(false));
+        $this->assertSame(524288, find_duplicates_parse_memory_limit('512K'));
+        $this->assertSame(134217728, find_duplicates_parse_memory_limit('128M'));
+        $this->assertSame(2147483648, find_duplicates_parse_memory_limit('2G'));
+        $this->assertSame(4096, find_duplicates_parse_memory_limit('4096'));
+
+        // Empty file
+        $emptyFile = PHPWG_ROOT_PATH . 'upload/empty_file.jpg';
+        if (!is_dir(dirname($emptyFile))) {
+            mkdir(dirname($emptyFile), 0755, true);
+        }
+        file_put_contents($emptyFile, '');
+        $this->assertNull(find_duplicates_compute_dhash($emptyFile));
+
+        // Non-image file (e.g. video / text payload)
+        $fakeVideo = PHPWG_ROOT_PATH . 'upload/clip.mp4';
+        file_put_contents($fakeVideo, str_repeat('not_an_image_payload', 200));
+        $this->assertNull(find_duplicates_compute_dhash($fakeVideo));
+    }
+
+    public function testPruneCacheRemovesOldestJsonFilesAndPreservesProtectionFiles()
+    {
+        $cacheDir = find_duplicates_ensure_cache_dir();
+        $baseTime = time() - 1000;
+        $files = [];
+        for ($i = 1; $i <= 5; $i++) {
+            $path = $cacheDir . '/cache_v15_variant_' . $i . '.json';
+            file_put_contents($path, '[]');
+            touch($path, $baseTime + ($i * 10));
+            $files[$i] = $path;
+        }
+
+        $removed = find_duplicates_prune_cache($cacheDir, 2);
+
+        $this->assertSame(3, $removed);
+        $this->assertFileDoesNotExist($files[1]);
+        $this->assertFileDoesNotExist($files[2]);
+        $this->assertFileDoesNotExist($files[3]);
+        $this->assertFileExists($files[4]);
+        $this->assertFileExists($files[5]);
+        $this->assertFileExists($cacheDir . '/.htaccess');
+        $this->assertFileExists($cacheDir . '/index.htm');
     }
 }
