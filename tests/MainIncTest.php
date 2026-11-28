@@ -494,10 +494,14 @@ class MainIncTest extends TestCase
         $this->assertSame('Find Duplicates', $menu[1]['NAME']);
         $this->assertSame(FIND_DUPLICATES_ADMIN, $menu[1]['URL']);
 
-        // 3. find_duplicates_admin_menu_prefilter injects menu item after Batch Manager
+        // 3. find_duplicates_admin_menu_prefilter injects menu item after Batch Manager (even with different icon markup)
         $tplContent = '<ul><li><a href="{$U_BATCH}"><i class="icon-th"></i>{\'Batch Manager\'|@translate}</a></li></ul>';
         $filtered = find_duplicates_admin_menu_prefilter($tplContent);
         $this->assertStringContainsString('<li><a href="{$U_FIND_DUPLICATES}"><i class="icon-docs"></i>{\'Find Duplicates\'|@translate}</a></li>', $filtered);
+
+        $tplVariant = '<ul><li class="menu-item"><a href="{$U_BATCH}" class="nav"><span class="icon-grid"></span>Batch</a></li></ul>';
+        $filteredVariant = find_duplicates_admin_menu_prefilter($tplVariant);
+        $this->assertStringContainsString('<li><a href="{$U_FIND_DUPLICATES}"><i class="icon-docs"></i>{\'Find Duplicates\'|@translate}</a></li>', $filteredVariant);
 
         // 4. find_duplicates_admin_main_menu assigns URL and registers prefilter only when $page['page'] is set
         $fakeTemplate = new class {
@@ -597,5 +601,48 @@ class MainIncTest extends TestCase
         $this->assertFileExists($files[5]);
         $this->assertFileExists($cacheDir . '/.htaccess');
         $this->assertFileExists($cacheDir . '/index.htm');
+    }
+
+    public function testCacheSecretGeneratesAndPersistsRandomFallbackWhenSecretKeyEmpty()
+    {
+        global $conf, $mock_conf_updates;
+        $prevSecret = $conf['secret_key'] ?? null;
+        $prevFallback = $conf['find_duplicates_cache_secret'] ?? null;
+
+        try {
+            unset($conf['secret_key'], $conf['find_duplicates_cache_secret']);
+            $mock_conf_updates = [];
+
+            $suffix1 = find_duplicates_get_cache_secret();
+            $this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $suffix1);
+            $this->assertNotEmpty($conf['find_duplicates_cache_secret']);
+            $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $conf['find_duplicates_cache_secret']);
+            $this->assertCount(1, $mock_conf_updates);
+            $this->assertSame('find_duplicates_cache_secret', $mock_conf_updates[0]['param']);
+
+            // Subsequent call reuses persisted fallback secret without generating a new one
+            $suffix2 = find_duplicates_get_cache_secret();
+            $this->assertSame($suffix1, $suffix2);
+            $this->assertCount(1, $mock_conf_updates);
+        } finally {
+            if ($prevSecret === null) {
+                unset($conf['secret_key']);
+            } else {
+                $conf['secret_key'] = $prevSecret;
+            }
+            if ($prevFallback === null) {
+                unset($conf['find_duplicates_cache_secret']);
+            } else {
+                $conf['find_duplicates_cache_secret'] = $prevFallback;
+            }
+        }
+    }
+
+    public function testPluginHeaderVersionMatchesConstant()
+    {
+        $mainSrc = file_get_contents(dirname(__DIR__) . '/main.inc.php');
+        $this->assertMatchesRegularExpression('/Version:\s*([^\r\n]+)/', $mainSrc);
+        preg_match('/Version:\s*([^\r\n]+)/', $mainSrc, $m);
+        $this->assertSame(trim($m[1]), FIND_DUPLICATES_VERSION, 'Header Version must match FIND_DUPLICATES_VERSION constant.');
     }
 }
